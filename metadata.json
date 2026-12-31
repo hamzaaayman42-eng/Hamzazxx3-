@@ -1,0 +1,6 @@
+{
+  "name": "الأب تحويل – أموال الوسيمي",
+  "description": "محفظة إلكترونية افتراضية بنظام النقاط مع اختبار مكافآت، تحويل فوري بالاسم المستخدم، QR Code والتقارب BLE، وسجل معاملات ولوحة تحكم للمسؤول.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

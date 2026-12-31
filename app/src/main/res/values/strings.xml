@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">الأب تحويل – أموال الوسيمي</string>
+    <string name="nfc_hce_service_desc">الأب تحويل – خدمة الدفع اللاتلامسي الافتراضي</string>
+</resources>

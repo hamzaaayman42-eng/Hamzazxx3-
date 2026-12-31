@@ -1,0 +1,1632 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidFourDigitId(id) {
+      return id is string && id.matches('^[1-9][0-9]{3}$');
+    }
+
+    function isValidLastFour(s) {
+      return s is string && s.matches('^[0-9]{4}$');
+    }
+
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 20 && u.matches('^[a-z0-9_]+$');
+    }
+
+    function isValidOptionalPhotoUrl(data) {
+      return !('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500);
+    }
+
+    function isValidOptionalSyncedAvatar(data) {
+      return !('syncedAvatarBase64' in data) || (data.syncedAvatarBase64 is string && data.syncedAvatarBase64.size() <= 150000);
+    }
+
+    function isValidOptionalLastTransferId(data) {
+      return !('lastTransferId' in data) || isValidId(data.lastTransferId);
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (
+          'email' in request.auth.token &&
+          'email_verified' in request.auth.token &&
+          request.auth.token.email == 'hamzaaayman42@gmail.com' &&
+          request.auth.token.email_verified == true
+        ) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function expectedQuizReward(score) {
+      return score <= 2 ? 100 :
+             score <= 4 ? 250 :
+             score <= 6 ? 500 :
+             score <= 8 ? 750 : 1000;
+    }
+
+    // --- SCHEMA VALIDATION HELPERS ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isValidUsername(data.username) &&
+             data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60 &&
+             isValidOptionalPhotoUrl(data) &&
+             isValidOptionalSyncedAvatar(data) &&
+             data.avatarPreset is int && data.avatarPreset >= 0 && data.avatarPreset <= 7 &&
+             data.balance is int && data.balance >= 0 && data.balance <= 100000000 &&
+             data.quizCompleted is bool &&
+             data.quizScore is int && data.quizScore >= 0 && data.quizScore <= 10 &&
+             data.quizRewardPoints is int && data.quizRewardPoints >= 0 && data.quizRewardPoints <= 1000 &&
+             data.disabled is bool &&
+             data.role in ['USER', 'ADMIN'] &&
+             isValidOptionalLastTransferId(data) &&
+             data.darkModeEnabled is bool &&
+             (!('lastActiveAt' in data) || (data.lastActiveAt is timestamp && data.lastActiveAt <= request.time)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUserPrivate(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSecretHash(data) {
+      return data.passwordSalt is string && data.passwordSalt.size() >= 12 && data.passwordSalt.size() <= 128 &&
+             data.passwordHash is string && data.passwordHash.size() >= 24 && data.passwordHash.size() <= 256 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidVirtualCard(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidUsername(data.ownerUsername) &&
+             data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 60 &&
+             (!('cardName' in data) || (data.cardName is string && data.cardName.size() >= 1 && data.cardName.size() <= 60)) &&
+             (!('linkedIdNumber' in data) || isValidFourDigitId(data.linkedIdNumber)) &&
+             data.maskedNumber is string && data.maskedNumber.size() >= 4 && data.maskedNumber.size() <= 32 &&
+             isValidLastFour(data.lastFour) &&
+             data.cardTheme is int && data.cardTheme >= 0 && data.cardTheme <= 4 &&
+             data.balance is int && data.balance >= 0 && data.balance <= 100000000 &&
+             data.status in ['ACTIVE', 'FROZEN', 'CANCELLED'] &&
+             (!('issuedDateLabel' in data) || (data.issuedDateLabel is string && data.issuedDateLabel.size() <= 32)) &&
+             (!('expiryDateLabel' in data) || (data.expiryDateLabel is string && data.expiryDateLabel.size() <= 32)) &&
+             (!('issuedAt' in data) || data.issuedAt is timestamp) &&
+             (!('expiresAt' in data) || data.expiresAt is timestamp) &&
+             (!('renewalHistory' in data) || (data.renewalHistory is list && data.renewalHistory.size() <= 50)) &&
+             (!('lastTxId' in data) || isValidId(data.lastTxId)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDigitalId(data, idNumber) {
+      return isValidFourDigitId(idNumber) &&
+             data.idNumber == idNumber &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isValidUsername(data.username) &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+             (!('extraDetails' in data) || (data.extraDetails is string && data.extraDetails.size() <= 300)) &&
+             data.status in ['ACTIVE', 'SUSPENDED'] &&
+             data.durationValue is int && data.durationValue >= 1 && data.durationValue <= 36500 &&
+             data.durationUnit in ['MINUTES', 'HOURS', 'DAYS'] &&
+             data.issuedAt is timestamp && data.issuedAt <= request.time &&
+             data.expiresAt is timestamp && data.expiresAt > data.issuedAt &&
+             (!('lastRenewedAt' in data) || data.lastRenewedAt is timestamp) &&
+             (!('renewalHistory' in data) || (data.renewalHistory is list && data.renewalHistory.size() <= 50)) &&
+             (!('lastRenewalTxId' in data) || isValidId(data.lastRenewalTxId)) &&
+             (!('lastRenewalCardId' in data) || isValidId(data.lastRenewalCardId)) &&
+             data.hasPhoto is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidIdPhoto(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.imageBase64 is string && data.imageBase64.size() >= 10 && data.imageBase64.size() <= 200000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidContactlessSession(data, sessionId) {
+      return isValidId(sessionId) &&
+             data.sessionId == sessionId &&
+             data.token is string && data.token.size() >= 6 && data.token.size() <= 16 &&
+             data.status in ['WAITING_SENDER', 'MATCHED', 'RECEIVER_APPROVED', 'SENDER_APPROVED', 'COMPLETED', 'CANCELLED', 'EXPIRED'] &&
+             data.channel in ['BLE', 'NFC', 'CONTACTLESS'] &&
+             data.amount is int && data.amount > 0 && data.amount <= 100000000 &&
+             data.recipientId is string && data.recipientId.size() >= 1 && data.recipientId.size() <= 128 &&
+             isValidUsername(data.recipientUsername) &&
+             data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 80 &&
+             isValidId(data.recipientCardId) &&
+             data.recipientCardName is string && data.recipientCardName.size() >= 1 && data.recipientCardName.size() <= 60 &&
+             isValidLastFour(data.recipientCardLastFour) &&
+             data.receiverApproved is bool &&
+             data.senderApproved is bool &&
+             (!('senderId' in data) || (data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128)) &&
+             (!('senderUsername' in data) || isValidUsername(data.senderUsername)) &&
+             (!('senderName' in data) || (data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80)) &&
+             (!('senderCardId' in data) || isValidId(data.senderCardId)) &&
+             (!('senderCardName' in data) || (data.senderCardName is string && data.senderCardName.size() >= 1 && data.senderCardName.size() <= 60)) &&
+             (!('senderCardLastFour' in data) || isValidLastFour(data.senderCardLastFour)) &&
+             (!('senderAvatarBase64' in data) || (data.senderAvatarBase64 is string && data.senderAvatarBase64.size() <= 150000)) &&
+             (!('senderIdPhotoBase64' in data) || (data.senderIdPhotoBase64 is string && data.senderIdPhotoBase64.size() <= 200000)) &&
+             (!('referenceNumber' in data) || (data.referenceNumber is string && data.referenceNumber.size() >= 4 && data.referenceNumber.size() <= 40)) &&
+             data.expiresAt is timestamp &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLandRental(d) {
+      return (!('isRentable' in d) || d.isRentable is bool) &&
+             (!('rentalStatus' in d) || d.rentalStatus in ['NONE', 'AVAILABLE_FOR_RENT', 'RENTED']) &&
+             (!('rentalRate' in d) || (d.rentalRate is int && d.rentalRate >= 0 && d.rentalRate <= 100000000)) &&
+             (!('rentalUnit' in d) || d.rentalUnit in ['MINUTES', 'HOURS', 'DAYS']) &&
+             (!('rentalDuration' in d) || (d.rentalDuration is int && d.rentalDuration >= 0 && d.rentalDuration <= 36500)) &&
+             (!('rentedByUserId' in d) || (d.rentedByUserId is string && d.rentedByUserId.size() <= 128)) &&
+             (!('rentedByName' in d) || (d.rentedByName is string && d.rentedByName.size() <= 80)) &&
+             (!('rentedByUsername' in d) || (d.rentedByUsername is string && d.rentedByUsername.size() <= 30)) &&
+             (!('rentalTotalPrice' in d) || (d.rentalTotalPrice is int && d.rentalTotalPrice >= 0 && d.rentalTotalPrice <= 100000000)) &&
+             (!('rentalExpiresAt' in d) || d.rentalExpiresAt is timestamp);
+    }
+
+    function isValidLandRecord(data) {
+      return data.landNumber is string && data.landNumber.size() >= 2 && data.landNumber.size() <= 40 &&
+             (!('parcelName' in data) || (data.parcelName is string && data.parcelName.size() <= 80)) &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidFourDigitId(data.ownerIdNumber) &&
+             data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 80 &&
+             isValidUsername(data.ownerUsername) &&
+             (!('area' in data) || (data.area is string && data.area.size() <= 60)) &&
+             data.location is string && data.location.size() >= 2 && data.location.size() <= 160 &&
+             data.price is int && data.price >= 0 && data.price <= 100000000 &&
+             data.amountPaid is int && data.amountPaid >= 0 && data.amountPaid <= 100000000 &&
+             data.paymentSourceType in ['WALLET', 'CARD'] &&
+             (!('paymentSourceCardId' in data) || isValidId(data.paymentSourceCardId)) &&
+             data.paymentSourceLabel is string && data.paymentSourceLabel.size() >= 2 && data.paymentSourceLabel.size() <= 80 &&
+             data.recipientEntity is string && data.recipientEntity.size() >= 2 && data.recipientEntity.size() <= 100 &&
+             data.status in ['ACTIVE', 'AVAILABLE', 'OWNED', 'PENDING_TRANSFER', 'TRANSFERRED', 'DISPUTED'] &&
+             (!('activeTransferId' in data) || (data.activeTransferId is string && data.activeTransferId.size() <= 128)) &&
+             isValidLandRental(data) &&
+             (!('ownershipHistory' in data) || (data.ownershipHistory is list && data.ownershipHistory.size() <= 30)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+             data.registeredBy is string && data.registeredBy.size() >= 1 && data.registeredBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLandTransferRequest(data, requestId) {
+      return isValidId(requestId) &&
+             data.requestId == requestId &&
+             isValidId(data.landId) &&
+             data.landNumber is string && data.landNumber.size() >= 2 && data.landNumber.size() <= 40 &&
+             (!('parcelName' in data) || (data.parcelName is string && data.parcelName.size() <= 80)) &&
+             (!('location' in data) || (data.location is string && data.location.size() <= 160)) &&
+             data.sellerId is string && data.sellerId.size() >= 1 && data.sellerId.size() <= 128 &&
+             isValidFourDigitId(data.sellerIdNumber) &&
+             data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80 &&
+             isValidUsername(data.sellerUsername) &&
+             (!('sellerAvatarBase64' in data) || (data.sellerAvatarBase64 is string && data.sellerAvatarBase64.size() <= 150000)) &&
+             data.sellerPayoutType in ['WALLET', 'CARD'] &&
+             (!('sellerCardId' in data) || isValidId(data.sellerCardId)) &&
+             (!('sellerCardLastFour' in data) || isValidLastFour(data.sellerCardLastFour)) &&
+             data.buyerId is string && data.buyerId.size() >= 1 && data.buyerId.size() <= 128 &&
+             data.buyerId != data.sellerId &&
+             isValidFourDigitId(data.buyerIdNumber) &&
+             data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 80 &&
+             isValidUsername(data.buyerUsername) &&
+             (!('buyerPaymentType' in data) || data.buyerPaymentType in ['WALLET', 'CARD']) &&
+             (!('buyerCardId' in data) || isValidId(data.buyerCardId)) &&
+             (!('buyerCardLastFour' in data) || isValidLastFour(data.buyerCardLastFour)) &&
+             data.salePrice is int && data.salePrice > 0 && data.salePrice <= 100000000 &&
+             (!('requestType' in data) || data.requestType in ['SALE', 'RENT']) &&
+             (!('rentalUnit' in data) || data.rentalUnit in ['MINUTES', 'HOURS', 'DAYS']) &&
+             (!('rentalRate' in data) || (data.rentalRate is int && data.rentalRate >= 0 && data.rentalRate <= 100000000)) &&
+             (!('rentalDuration' in data) || (data.rentalDuration is int && data.rentalDuration >= 0 && data.rentalDuration <= 36500)) &&
+             (!('rentalExpiresAt' in data) || data.rentalExpiresAt is timestamp) &&
+             data.status in ['PENDING_APPROVAL', 'APPROVED', 'COMPLETED', 'REJECTED', 'CANCELLED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidIdDirectoryEntry(data, idNumber) {
+      return isValidFourDigitId(idNumber) &&
+             data.idNumber == idNumber &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isValidUsername(data.username) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.active is bool &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAuditLog(data) {
+      return data.adminId is string && data.adminId.size() >= 1 && data.adminId.size() <= 128 &&
+             data.adminName is string && data.adminName.size() >= 1 && data.adminName.size() <= 80 &&
+             data.actionType in ['ISSUE_CARD', 'UPDATE_CARD', 'RENEW_CARD', 'WITHDRAW_CARD', 'ADJUST_BALANCE', 'ISSUE_ID', 'EDIT_ID', 'DELETE_ID', 'RENEW_ID', 'SUSPEND_ID', 'DELETE_CARD', 'REGISTER_LAND', 'DELETE_LAND', 'LAND_TRANSFER', 'TOGGLE_USER', 'QUIZ_EDIT', 'UPDATE_SETTINGS', 'SYSTEM_RESET', 'APPROVE_FINE', 'REJECT_FINE', 'SYNC_CARD_DIR'] &&
+             (!('targetUserId' in data) || (data.targetUserId is string && data.targetUserId.size() <= 128)) &&
+             (!('targetIdNumber' in data) || (data.targetIdNumber is string && data.targetIdNumber.size() <= 12)) &&
+             data.targetLabel is string && data.targetLabel.size() >= 1 && data.targetLabel.size() <= 120 &&
+             (!('amount' in data) || (data.amount is int && data.amount >= -100000000 && data.amount <= 100000000)) &&
+             data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 240 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidSystemSettings(data) {
+      return data.requireReauthForSensitiveOps is bool &&
+             data.allowBiometricUnlock is bool &&
+             (!('virtualCurrencyNoticeAr' in data) || (data.virtualCurrencyNoticeAr is string && data.virtualCurrencyNoticeAr.size() <= 300)) &&
+             (!('virtualCurrencyNoticeEn' in data) || (data.virtualCurrencyNoticeEn is string && data.virtualCurrencyNoticeEn.size() <= 300)) &&
+             data.contactlessMaxAmount is int && data.contactlessMaxAmount >= 1 && data.contactlessMaxAmount <= 100000000 &&
+             (!('fineHourlyPenalty' in data) || (data.fineHourlyPenalty is int && data.fineHourlyPenalty >= 1 && data.fineHourlyPenalty <= 1000000)) &&
+             (!('idRenewalPlans' in data) || (data.idRenewalPlans is map && data.idRenewalPlans.size() <= 10)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUsernameEntry(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isValidUsername(data.username) &&
+             data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60 &&
+             isValidOptionalPhotoUrl(data) &&
+             data.avatarPreset is int && data.avatarPreset >= 0 && data.avatarPreset <= 7 &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidQuizAttempt(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.score is int && data.score >= 0 && data.score <= 10 &&
+             data.totalQuestions == 10 &&
+             data.rewardPoints is int && data.rewardPoints == expectedQuizReward(data.score) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidTransaction(data) {
+      return data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.recipientId is string && data.recipientId.size() >= 1 && data.recipientId.size() <= 128 &&
+             data.senderUsername is string && data.senderUsername.size() >= 2 && data.senderUsername.size() <= 40 &&
+             data.recipientUsername is string && data.recipientUsername.size() >= 2 && data.recipientUsername.size() <= 40 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+             data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 60 &&
+             data.amount is int && data.amount != 0 && data.amount >= -100000000 && data.amount <= 100000000 &&
+             data.type in ['TRANSFER', 'QUIZ_REWARD', 'ADMIN_ADJUST', 'CARD_WITHDRAW', 'ADMIN_DEPOSIT', 'LAND_PURCHASE', 'LAND_TRANSFER', 'CARD_PAYMENT', 'ID_RENEWAL', 'FINE_PAYMENT'] &&
+             data.method in ['USERNAME', 'BLE', 'QR', 'CODE', 'QUIZ', 'ADMIN', 'CARD', 'LAND', 'LAND_TRADE', 'NFC', 'CONTACTLESS', 'ID_RENEWAL', 'DIRECT', 'FINE'] &&
+             data.status == 'COMPLETED' &&
+             data.participantIds is list && data.participantIds.size() >= 1 && data.participantIds.size() <= 2 &&
+             (data.participantIds.size() == 0 || data.participantIds[0] is string) &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 240)) &&
+             (!('cardName' in data) || (data.cardName is string && data.cardName.size() <= 60)) &&
+             (!('cardLastFour' in data) || isValidLastFour(data.cardLastFour)) &&
+             (!('senderCardId' in data) || isValidId(data.senderCardId)) &&
+             (!('recipientCardId' in data) || isValidId(data.recipientCardId)) &&
+             (!('referenceNumber' in data) || (data.referenceNumber is string && data.referenceNumber.size() <= 40)) &&
+             (!('landId' in data) || isValidId(data.landId)) &&
+             (!('renewalPlanId' in data) || isValidId(data.renewalPlanId)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isDefaultIdRenewalPlanMatch(planId, amount, durVal, durUnit) {
+      return (planId == 'plan_1d' && amount == 150 && durVal == 1 && durUnit == 'DAYS') ||
+             (planId == 'plan_7d' && amount == 600 && durVal == 7 && durUnit == 'DAYS') ||
+             (planId == 'plan_30d' && amount == 1500 && durVal == 30 && durUnit == 'DAYS') ||
+             (planId == 'plan_365d' && amount == 9000 && durVal == 365 && durUnit == 'DAYS');
+    }
+
+    function isAuthorizedIdRenewalPlan(planId, amount, durVal, durUnit) {
+      let policyPath = /databases/$(database)/documents/system_settings/bank_policy;
+      return exists(policyPath) && ('idRenewalPlans' in get(policyPath).data)
+        ? (
+            planId in get(policyPath).data.idRenewalPlans &&
+            get(policyPath).data.idRenewalPlans[planId].active == true &&
+            get(policyPath).data.idRenewalPlans[planId].price == amount &&
+            get(policyPath).data.idRenewalPlans[planId].durationValue == durVal &&
+            get(policyPath).data.idRenewalPlans[planId].durationUnit == durUnit
+          )
+        : isDefaultIdRenewalPlanMatch(planId, amount, durVal, durUnit);
+    }
+
+    function isIdRenewalTxValid(txId, idNumber, cardId) {
+      let txPath = /databases/$(database)/documents/transactions/$(txId);
+      let tx = getAfter(txPath).data;
+      let idAfter = getAfter(/databases/$(database)/documents/digital_ids/$(idNumber)).data;
+      let cardBefore = get(/databases/$(database)/documents/virtual_cards/$(cardId)).data;
+      let cardAfter = getAfter(/databases/$(database)/documents/virtual_cards/$(cardId)).data;
+      return isValidId(txId) &&
+             !exists(txPath) &&
+             existsAfter(txPath) &&
+             tx.type == 'ID_RENEWAL' &&
+             tx.method == 'ID_RENEWAL' &&
+             tx.senderId == request.auth.uid &&
+             tx.recipientId == 'SYSTEM' &&
+             tx.amount > 0 &&
+             ('senderCardId' in tx) && tx.senderCardId == cardId &&
+             ('renewalPlanId' in tx) &&
+             cardBefore.ownerId == request.auth.uid &&
+             cardBefore.status == 'ACTIVE' &&
+             cardAfter.balance == cardBefore.balance - tx.amount &&
+             cardAfter.lastTxId == txId &&
+             idAfter.userId == request.auth.uid &&
+             idAfter.status == 'ACTIVE' &&
+             isAuthorizedIdRenewalPlan(tx.renewalPlanId, tx.amount, idAfter.durationValue, idAfter.durationUnit);
+    }
+
+    function isIdRenewalCardDebitValid(cardId, ownerId, oldBal, newBal, txId) {
+      let txPath = /databases/$(database)/documents/transactions/$(txId);
+      let tx = getAfter(txPath).data;
+      return isValidId(txId) &&
+             ownerId == request.auth.uid &&
+             newBal >= 0 &&
+             newBal < oldBal &&
+             !exists(txPath) &&
+             existsAfter(txPath) &&
+             tx.type == 'ID_RENEWAL' &&
+             tx.method == 'ID_RENEWAL' &&
+             tx.senderId == request.auth.uid &&
+             ('senderCardId' in tx) && tx.senderCardId == cardId &&
+             newBal == oldBal - tx.amount;
+    }
+
+    function isOwnerIdDirReactivateValid(idNumber) {
+      let idAfter = getAfter(/databases/$(database)/documents/digital_ids/$(idNumber)).data;
+      let txPath = /databases/$(database)/documents/transactions/$(idAfter.lastRenewalTxId);
+      return idAfter.userId == request.auth.uid &&
+             idAfter.status == 'ACTIVE' &&
+             ('lastRenewalTxId' in idAfter) &&
+             !exists(txPath) &&
+             existsAfter(txPath) &&
+             getAfter(txPath).data.type == 'ID_RENEWAL';
+    }
+
+    function isValidQuizQuestion(data) {
+      return data.questionText is string && data.questionText.size() >= 5 && data.questionText.size() <= 300 &&
+             data.options is list && data.options.size() == 4 &&
+             data.options[0] is string && data.options[0].size() >= 1 && data.options[0].size() <= 120 &&
+             data.options[1] is string && data.options[1].size() >= 1 && data.options[1].size() <= 120 &&
+             data.options[2] is string && data.options[2].size() >= 1 && data.options[2].size() <= 120 &&
+             data.options[3] is string && data.options[3].size() >= 1 && data.options[3].size() <= 120 &&
+             data.correctIndex is int && data.correctIndex >= 0 && data.correctIndex <= 3 &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
+             data.difficulty in ['EASY', 'MEDIUM', 'HARD'] &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidProximitySession(data) {
+      return data.code is string && data.code.matches('^[A-Z0-9]{6}$') &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isValidUsername(data.username) &&
+             data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60 &&
+             data.avatarPreset is int && data.avatarPreset >= 0 && data.avatarPreset <= 7 &&
+             data.requestedAmount is int && data.requestedAmount >= 0 && data.requestedAmount <= 1000000 &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- ADMINS ALLOWLIST ---
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // --- SYSTEM SETTINGS (ADMIN-MANAGED, AUTHENTICATED READ) ---
+    match /system_settings/{docId} {
+      allow get, list: if isSignedIn() && isValidId(docId);
+      allow create, update: if isAdmin() &&
+                               isValidId(docId) &&
+                               incoming().updatedBy == request.auth.uid &&
+                               isValidSystemSettings(incoming());
+      allow delete: if false;
+    }
+
+    // --- USER PRIVATE (PII: email) ---
+    match /user_private/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'email', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'createdAt', 'updatedAt']) &&
+                       isValidUserPrivate(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserPrivate(incoming()) &&
+                       (request.auth.uid == userId || isAdmin()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- PAYMENT SECRETS (OWNER-ONLY SINGLE SHARED BANK PASSWORD HASH) ---
+    match /payment_secrets/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'passwordSalt', 'passwordHash', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'passwordSalt', 'passwordHash', 'createdAt', 'updatedAt']) &&
+                       isValidSecretHash(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['passwordSalt', 'passwordHash', 'updatedAt']) &&
+                       isValidSecretHash(incoming());
+      allow delete: if false;
+    }
+
+    // --- ADMIN CONTROL CENTER SECRETS (ADMIN-OWNER-ONLY PIN HASH) ---
+    match /admin_secrets/{userId} {
+      allow get: if isAdmin() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isAdmin() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'passwordSalt', 'passwordHash', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'passwordSalt', 'passwordHash', 'createdAt', 'updatedAt']) &&
+                       isValidSecretHash(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['passwordSalt', 'passwordHash', 'updatedAt']) &&
+                       isValidSecretHash(incoming());
+      allow delete: if false;
+    }
+
+    // --- VIRTUAL CARDS (ADMIN-ISSUED, SINGLE CARD PER ACTION, ATOMIC CONTACTLESS PAYMENT) ---
+    match /virtual_cards/{cardId} {
+      allow get: if isSignedIn() && isValidId(cardId) && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if isAdmin() &&
+                       isValidId(cardId) &&
+                       incoming().keys().hasAll(['ownerId', 'ownerUsername', 'ownerName', 'maskedNumber', 'lastFour', 'cardTheme', 'balance', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'ownerUsername', 'ownerName', 'cardName', 'linkedIdNumber', 'maskedNumber', 'lastFour', 'cardTheme', 'balance', 'status', 'issuedDateLabel', 'expiryDateLabel', 'issuedAt', 'expiresAt', 'renewalHistory', 'lastTxId', 'createdAt', 'updatedAt']) &&
+                       isValidVirtualCard(incoming()) &&
+                       (
+                         !('linkedIdNumber' in incoming()) ||
+                         (
+                           exists(/databases/$(database)/documents/digital_ids/$(incoming().linkedIdNumber)) &&
+                           get(/databases/$(database)/documents/digital_ids/$(incoming().linkedIdNumber)).data.userId == incoming().ownerId &&
+                           get(/databases/$(database)/documents/digital_ids/$(incoming().linkedIdNumber)).data.status == 'ACTIVE' &&
+                           get(/databases/$(database)/documents/digital_ids/$(incoming().linkedIdNumber)).data.expiresAt > request.time
+                         )
+                       );
+      allow update: if isAdmin() &&
+                       isValidId(cardId) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().ownerUsername == existing().ownerUsername &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'cardName', 'linkedIdNumber', 'maskedNumber', 'lastFour', 'cardTheme', 'balance', 'status', 'issuedDateLabel', 'expiryDateLabel', 'issuedAt', 'expiresAt', 'renewalHistory', 'lastTxId', 'updatedAt']) &&
+                       isValidVirtualCard(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(cardId) &&
+                       existing().status == 'ACTIVE' &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastTxId', 'updatedAt']) &&
+                       ('lastTxId' in incoming()) &&
+                       (
+                         exists(/databases/$(database)/documents/contactless_sessions/$(incoming().lastTxId)) ||
+                         exists(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTxId))
+                       ) &&
+                       (!('expiresAt' in existing()) || existing().expiresAt > request.time) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().ownerUsername == existing().ownerUsername &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidVirtualCard(incoming()) &&
+                       (
+                         (
+                           existing().ownerId == request.auth.uid &&
+                           incoming().balance < existing().balance &&
+                           exists(/databases/$(database)/documents/contactless_sessions/$(incoming().lastTxId)) &&
+                           getAfter(/databases/$(database)/documents/contactless_sessions/$(incoming().lastTxId)).data.status == 'COMPLETED' &&
+                           getAfter(/databases/$(database)/documents/contactless_sessions/$(incoming().lastTxId)).data.senderId == request.auth.uid &&
+                           getAfter(/databases/$(database)/documents/contactless_sessions/$(incoming().lastTxId)).data.senderCardId == cardId &&
+                           incoming().balance == existing().balance - getAfter(/databases/$(database)/documents/contactless_sessions/$(incoming().lastTxId)).data.amount &&
+                           !exists(/databases/$(database)/documents/transactions/$(incoming().lastTxId)) &&
+                           existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId))
+                         ) ||
+                         (
+                           existing().ownerId != request.auth.uid &&
+                           incoming().balance > existing().balance &&
+                           exists(/databases/$(database)/documents/contactless_sessions/$(incoming().lastTxId)) &&
+                           getAfter(/databases/$(database)/documents/contactless_sessions/$(incoming().lastTxId)).data.status == 'COMPLETED' &&
+                           getAfter(/databases/$(database)/documents/contactless_sessions/$(incoming().lastTxId)).data.senderId == request.auth.uid &&
+                           getAfter(/databases/$(database)/documents/contactless_sessions/$(incoming().lastTxId)).data.recipientId == existing().ownerId &&
+                           getAfter(/databases/$(database)/documents/contactless_sessions/$(incoming().lastTxId)).data.recipientCardId == cardId &&
+                           incoming().balance == existing().balance + getAfter(/databases/$(database)/documents/contactless_sessions/$(incoming().lastTxId)).data.amount &&
+                           !exists(/databases/$(database)/documents/transactions/$(incoming().lastTxId)) &&
+                           existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId))
+                         ) ||
+                         (
+                           existing().ownerId == request.auth.uid &&
+                           incoming().balance < existing().balance &&
+                           exists(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTxId)) &&
+                           getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTxId)).data.status == 'COMPLETED' &&
+                           getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTxId)).data.buyerId == request.auth.uid &&
+                           getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTxId)).data.buyerPaymentType == 'CARD' &&
+                           getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTxId)).data.buyerCardId == cardId &&
+                           incoming().balance == existing().balance - getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTxId)).data.salePrice &&
+                           !exists(/databases/$(database)/documents/transactions/$(incoming().lastTxId)) &&
+                           existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId))
+                         ) ||
+                         (
+                           existing().ownerId != request.auth.uid &&
+                           incoming().balance > existing().balance &&
+                           exists(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTxId)) &&
+                           getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTxId)).data.status == 'COMPLETED' &&
+                           getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTxId)).data.buyerId == request.auth.uid &&
+                           getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTxId)).data.sellerId == existing().ownerId &&
+                           getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTxId)).data.sellerPayoutType == 'CARD' &&
+                           getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTxId)).data.sellerCardId == cardId &&
+                           incoming().balance == existing().balance + getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTxId)).data.salePrice &&
+                           !exists(/databases/$(database)/documents/transactions/$(incoming().lastTxId)) &&
+                           existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId))
+                           )
+                         );
+      allow update: if isSignedIn() &&
+                       isValidId(cardId) &&
+                       existing().status == 'ACTIVE' &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastTxId', 'updatedAt']) &&
+                       ('lastTxId' in incoming()) &&
+                       incoming().balance is int && incoming().balance >= 0 && incoming().balance <= 100000000 &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().ownerUsername == existing().ownerUsername &&
+                       incoming().createdAt == existing().createdAt &&
+                       isBleCardTransferValid(cardId, existing().ownerId, existing().balance, incoming().balance, incoming().lastTxId);
+      allow update: if isSignedIn() &&
+                       isValidId(cardId) &&
+                       existing().status == 'ACTIVE' &&
+                       (!('expiresAt' in existing()) || existing().expiresAt > request.time) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastTxId', 'updatedAt']) &&
+                       ('lastTxId' in incoming()) &&
+                       incoming().balance is int && incoming().balance <= 100000000 &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().ownerUsername == existing().ownerUsername &&
+                       incoming().createdAt == existing().createdAt &&
+                       isIdRenewalCardDebitValid(cardId, existing().ownerId, existing().balance, incoming().balance, incoming().lastTxId);
+      allow update: if isSignedIn() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastTxId', 'updatedAt']) &&
+                       ('lastTxId' in incoming()) &&
+                       existing().ownerId == request.auth.uid &&
+                       existing().status == 'ACTIVE' &&
+                       exists(/databases/$(database)/documents/fines/$(incoming().lastTxId)) &&
+                       incoming().balance is int && incoming().balance >= 0 && incoming().balance < existing().balance &&
+                       isFineCardDebitValid(cardId, existing().balance, incoming().balance, incoming().lastTxId);
+      allow delete: if isAdmin();
+    }
+
+    function isFineCardDebitValid(cardId, oldBal, newBal, txId) {
+      let finePath = /databases/$(database)/documents/fines/$(txId);
+      let fineBefore = get(finePath).data;
+      let fineAfter = getAfter(finePath).data;
+      let txPath = /databases/$(database)/documents/transactions/$(txId);
+      let tx = getAfter(txPath).data;
+      return isValidId(txId) &&
+             fineBefore.defendantId == request.auth.uid &&
+             fineBefore.status == 'APPROVED' &&
+             fineAfter.status == 'PAID' &&
+             fineAfter.paidSourceType == 'CARD' &&
+             !exists(txPath) &&
+             existsAfter(txPath) &&
+             tx.type == 'FINE_PAYMENT' &&
+             tx.method == 'FINE' &&
+             tx.senderId == request.auth.uid &&
+             ('senderCardId' in tx) && tx.senderCardId == cardId &&
+             tx.amount == fineAfter.paidAmount &&
+             newBal == oldBal - tx.amount;
+    }
+
+    function isBleCardTransferValid(cardId, ownerId, oldBal, newBal, txId) {
+      let tx = getAfter(/databases/$(database)/documents/transactions/$(txId)).data;
+      return isValidId(txId) &&
+             !exists(/databases/$(database)/documents/transactions/$(txId)) &&
+             existsAfter(/databases/$(database)/documents/transactions/$(txId)) &&
+             tx.type == 'CARD_PAYMENT' &&
+             tx.method in ['BLE', 'DIRECT'] &&
+             tx.senderId == request.auth.uid &&
+             tx.amount > 0 &&
+             (
+               (ownerId == request.auth.uid && ('senderCardId' in tx) && tx.senderCardId == cardId && newBal == oldBal - tx.amount) ||
+               (ownerId != request.auth.uid && tx.recipientId == ownerId && ('recipientCardId' in tx) && tx.recipientCardId == cardId && newBal == oldBal + tx.amount)
+             );
+    }
+
+    // --- CARD SECRETS (LEGACY V2 ADMIN-ONLY) ---
+    match /card_secrets/{cardId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(cardId) &&
+                       incoming().cardId == cardId &&
+                       incoming().keys().hasAll(['cardId', 'passwordSalt', 'passwordHash', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['cardId', 'passwordSalt', 'passwordHash', 'createdAt', 'updatedAt']) &&
+                       isValidSecretHash(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(cardId) &&
+                       incoming().cardId == existing().cardId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['passwordSalt', 'passwordHash', 'updatedAt']) &&
+                       isValidSecretHash(incoming());
+      allow delete: if isAdmin();
+    }
+
+    // --- CONTACTLESS SESSIONS (DUAL-DEVICE BLE/NFC + FIRESTORE HANDSHAKE) ---
+    match /contactless_sessions/{sessionId} {
+      allow get: if isSignedIn() && isValidId(sessionId) && (
+        isAdmin() ||
+        existing().recipientId == request.auth.uid ||
+        ('senderId' in existing() && existing().senderId == request.auth.uid) ||
+        existing().status == 'WAITING_SENDER'
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.recipientId == request.auth.uid ||
+          resource.data.senderId == request.auth.uid
+        )
+      );
+      allow create: if isSignedIn() &&
+                       isValidId(sessionId) &&
+                       incoming().recipientId == request.auth.uid &&
+                       incoming().status == 'WAITING_SENDER' &&
+                       incoming().receiverApproved == false &&
+                       incoming().senderApproved == false &&
+                       incoming().keys().hasAll(['sessionId', 'token', 'status', 'channel', 'amount', 'recipientId', 'recipientUsername', 'recipientName', 'recipientCardId', 'recipientCardName', 'recipientCardLastFour', 'receiverApproved', 'senderApproved', 'expiresAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['sessionId', 'token', 'status', 'channel', 'amount', 'recipientId', 'recipientUsername', 'recipientName', 'recipientCardId', 'recipientCardName', 'recipientCardLastFour', 'receiverApproved', 'senderApproved', 'expiresAt', 'createdAt', 'updatedAt']) &&
+                       isValidContactlessSession(incoming(), sessionId);
+      allow update: if isSignedIn() &&
+                       isValidId(sessionId) &&
+                       existing().status != 'COMPLETED' &&
+                       incoming().sessionId == existing().sessionId &&
+                       incoming().token == existing().token &&
+                       incoming().amount == existing().amount &&
+                       incoming().recipientId == existing().recipientId &&
+                       incoming().recipientCardId == existing().recipientCardId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().keys().hasOnly(['sessionId', 'token', 'status', 'channel', 'amount', 'recipientId', 'recipientUsername', 'recipientName', 'recipientCardId', 'recipientCardName', 'recipientCardLastFour', 'receiverApproved', 'senderId', 'senderUsername', 'senderName', 'senderCardId', 'senderCardName', 'senderCardLastFour', 'senderAvatarBase64', 'senderIdPhotoBase64', 'senderApproved', 'referenceNumber', 'expiresAt', 'createdAt', 'updatedAt']) &&
+                       isValidContactlessSession(incoming(), sessionId) &&
+                       (
+                         // Sender joins an open waiting session
+                         (
+                           existing().status == 'WAITING_SENDER' &&
+                           request.auth.uid != existing().recipientId &&
+                           incoming().senderId == request.auth.uid &&
+                           incoming().status == 'MATCHED' &&
+                           incoming().senderApproved == false &&
+                           incoming().receiverApproved == existing().receiverApproved &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['senderId', 'senderUsername', 'senderName', 'senderCardId', 'senderCardName', 'senderCardLastFour', 'senderAvatarBase64', 'senderIdPhotoBase64', 'channel', 'status', 'updatedAt'])
+                         ) ||
+                         // Receiver approves matched session
+                         (
+                           request.auth.uid == existing().recipientId &&
+                           existing().status in ['MATCHED', 'SENDER_APPROVED'] &&
+                           incoming().receiverApproved == true &&
+                           incoming().status in ['RECEIVER_APPROVED', 'MATCHED', 'SENDER_APPROVED'] &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['receiverApproved', 'status', 'updatedAt'])
+                         ) ||
+                         // Sender approves (waiting for receiver or completing atomic transfer)
+                         (
+                           ('senderId' in existing()) &&
+                           request.auth.uid == existing().senderId &&
+                           existing().status in ['MATCHED', 'RECEIVER_APPROVED', 'SENDER_APPROVED'] &&
+                           incoming().senderApproved == true &&
+                           (
+                             (
+                               incoming().status == 'SENDER_APPROVED' &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['senderApproved', 'status', 'updatedAt'])
+                             ) ||
+                             (
+                               incoming().status == 'COMPLETED' &&
+                               ('referenceNumber' in incoming()) &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['senderApproved', 'status', 'referenceNumber', 'updatedAt']) &&
+                               !exists(/databases/$(database)/documents/transactions/$(sessionId)) &&
+                               existsAfter(/databases/$(database)/documents/transactions/$(sessionId)) &&
+                               getAfter(/databases/$(database)/documents/virtual_cards/$(existing().senderCardId)).data.balance ==
+                                 get(/databases/$(database)/documents/virtual_cards/$(existing().senderCardId)).data.balance - existing().amount &&
+                               getAfter(/databases/$(database)/documents/virtual_cards/$(existing().recipientCardId)).data.balance ==
+                                 get(/databases/$(database)/documents/virtual_cards/$(existing().recipientCardId)).data.balance + existing().amount
+                             )
+                           )
+                         ) ||
+                         // Cancel or expire by either participant
+                         (
+                           (request.auth.uid == existing().recipientId || ('senderId' in existing() && request.auth.uid == existing().senderId)) &&
+                           incoming().status in ['CANCELLED', 'EXPIRED'] &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         )
+                       );
+      allow delete: if isAdmin();
+    }
+
+    // --- DIGITAL IDS (CONFIDENTIAL UNIQUE 4-DIGIT DOCUMENT ID, IN-PLACE RENEWAL) ---
+    match /digital_ids/{idNumber} {
+      allow get: if isSignedIn() && isValidFourDigitId(idNumber) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isAdmin() &&
+                       isValidFourDigitId(idNumber) &&
+                       incoming().keys().hasAll(['idNumber', 'userId', 'username', 'fullName', 'status', 'durationValue', 'durationUnit', 'issuedAt', 'expiresAt', 'hasPhoto', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['idNumber', 'userId', 'username', 'fullName', 'extraDetails', 'status', 'durationValue', 'durationUnit', 'issuedAt', 'expiresAt', 'lastRenewedAt', 'renewalHistory', 'hasPhoto', 'createdAt', 'updatedAt']) &&
+                       isValidDigitalId(incoming(), idNumber);
+      allow update: if isAdmin() &&
+                       isValidFourDigitId(idNumber) &&
+                       incoming().idNumber == existing().idNumber &&
+                       incoming().userId == existing().userId &&
+                       incoming().username == existing().username &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'extraDetails', 'status', 'durationValue', 'durationUnit', 'issuedAt', 'expiresAt', 'lastRenewedAt', 'renewalHistory', 'hasPhoto', 'updatedAt']) &&
+                       isValidDigitalId(incoming(), idNumber);
+      allow update: if isSignedIn() &&
+                       isValidFourDigitId(idNumber) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().idNumber == existing().idNumber &&
+                       incoming().userId == existing().userId &&
+                       incoming().username == existing().username &&
+                       incoming().fullName == existing().fullName &&
+                       incoming().hasPhoto == existing().hasPhoto &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().status == 'ACTIVE' &&
+                       incoming().expiresAt > request.time &&
+                       incoming().expiresAt > existing().expiresAt &&
+                       ('lastRenewalTxId' in incoming()) &&
+                       ('lastRenewalCardId' in incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'durationValue', 'durationUnit', 'expiresAt', 'lastRenewedAt', 'renewalHistory', 'lastRenewalTxId', 'lastRenewalCardId', 'updatedAt']) &&
+                       isValidDigitalId(incoming(), idNumber) &&
+                       isIdRenewalTxValid(incoming().lastRenewalTxId, idNumber, incoming().lastRenewalCardId);
+      allow delete: if isAdmin();
+    }
+
+    // --- ID PHOTOS (STRICTLY OWNER & ADMIN) ---
+    match /id_photos/{idNumber} {
+      allow get: if isSignedIn() && isValidFourDigitId(idNumber) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+                       isValidFourDigitId(idNumber) &&
+                       incoming().keys().hasAll(['userId', 'imageBase64', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'imageBase64', 'createdAt', 'updatedAt']) &&
+                       isValidIdPhoto(incoming());
+      allow update: if isAdmin() &&
+                       isValidFourDigitId(idNumber) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['imageBase64', 'updatedAt']) &&
+                       isValidIdPhoto(incoming());
+      allow delete: if isAdmin();
+    }
+
+    // --- ID DIRECTORY (EXACT-GET NON-PII BUYER VERIFICATION, NO LISTING FOR NON-ADMINS) ---
+    match /id_directory/{idNumber} {
+      allow get: if isSignedIn() && isValidFourDigitId(idNumber);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+                               isValidFourDigitId(idNumber) &&
+                               incoming().keys().hasAll(['idNumber', 'userId', 'username', 'displayName', 'active', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['idNumber', 'userId', 'username', 'displayName', 'active', 'updatedAt']) &&
+                               isValidIdDirectoryEntry(incoming(), idNumber);
+      allow update: if isSignedIn() &&
+                       isValidFourDigitId(idNumber) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().active == true &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']) &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isOwnerIdDirReactivateValid(idNumber);
+      allow delete: if isAdmin();
+    }
+
+    // --- LAND RECORDS (VIRTUAL REGISTRY WITH ATOMIC DEDUCTION & P2P OWNERSHIP TRANSFER) ---
+    match /land_records/{landId} {
+      allow get: if isSignedIn() && isValidId(landId) && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if isAdmin() &&
+                       isValidId(landId) &&
+                       incoming().registeredBy == request.auth.uid &&
+                       incoming().keys().hasAll(['landNumber', 'ownerId', 'ownerIdNumber', 'ownerName', 'ownerUsername', 'location', 'price', 'amountPaid', 'paymentSourceType', 'paymentSourceLabel', 'recipientEntity', 'status', 'registeredBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['landNumber', 'parcelName', 'ownerId', 'ownerIdNumber', 'ownerName', 'ownerUsername', 'area', 'location', 'price', 'amountPaid', 'paymentSourceType', 'paymentSourceCardId', 'paymentSourceLabel', 'recipientEntity', 'status', 'activeTransferId', 'isRentable', 'rentalStatus', 'rentalRate', 'rentalUnit', 'ownershipHistory', 'notes', 'registeredBy', 'createdAt', 'updatedAt']) &&
+                       isValidLandRecord(incoming()) &&
+                       exists(/databases/$(database)/documents/digital_ids/$(incoming().ownerIdNumber)) &&
+                       get(/databases/$(database)/documents/digital_ids/$(incoming().ownerIdNumber)).data.userId == incoming().ownerId &&
+                       get(/databases/$(database)/documents/digital_ids/$(incoming().ownerIdNumber)).data.status == 'ACTIVE' &&
+                       get(/databases/$(database)/documents/digital_ids/$(incoming().ownerIdNumber)).data.expiresAt > request.time &&
+                       (
+                         incoming().amountPaid == 0 ||
+                         (
+                           incoming().paymentSourceType == 'WALLET' &&
+                           getAfter(/databases/$(database)/documents/users/$(incoming().ownerId)).data.balance ==
+                             get(/databases/$(database)/documents/users/$(incoming().ownerId)).data.balance - incoming().amountPaid
+                         ) ||
+                         (
+                           incoming().paymentSourceType == 'CARD' &&
+                           ('paymentSourceCardId' in incoming()) &&
+                           get(/databases/$(database)/documents/virtual_cards/$(incoming().paymentSourceCardId)).data.ownerId == incoming().ownerId &&
+                           get(/databases/$(database)/documents/virtual_cards/$(incoming().paymentSourceCardId)).data.status == 'ACTIVE' &&
+                           getAfter(/databases/$(database)/documents/virtual_cards/$(incoming().paymentSourceCardId)).data.balance ==
+                             get(/databases/$(database)/documents/virtual_cards/$(incoming().paymentSourceCardId)).data.balance - incoming().amountPaid
+                         )
+                       );
+      // Admin updates (ownership stays anchored to existing owner for admin edits)
+      allow update: if isAdmin() &&
+                       isValidId(landId) &&
+                       incoming().landNumber == existing().landNumber &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().ownerIdNumber == existing().ownerIdNumber &&
+                       incoming().registeredBy == existing().registeredBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['parcelName', 'area', 'location', 'price', 'recipientEntity', 'status', 'activeTransferId', 'isRentable', 'rentalStatus', 'rentalRate', 'rentalUnit', 'ownershipHistory', 'notes', 'updatedAt']) &&
+                       isValidLandRecord(incoming());
+      // Seller locks land for an outgoing P2P transfer request
+      allow update: if isSignedIn() &&
+                       isValidId(landId) &&
+                       request.auth.uid == existing().ownerId &&
+                       existing().status in ['ACTIVE', 'AVAILABLE', 'OWNED', 'TRANSFERRED'] &&
+                       incoming().status == 'PENDING_TRANSFER' &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeTransferId', 'updatedAt']) &&
+                       ('activeTransferId' in incoming()) &&
+                       isValidId(incoming().activeTransferId) &&
+                       incoming().landNumber == existing().landNumber &&
+                       incoming().registeredBy == existing().registeredBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       !exists(/databases/$(database)/documents/land_transfer_requests/$(incoming().activeTransferId)) &&
+                       getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().activeTransferId)).data.landId == landId &&
+                       getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().activeTransferId)).data.sellerId == request.auth.uid &&
+                       getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().activeTransferId)).data.status == 'PENDING_APPROVAL';
+      // Seller cancels or Buyer rejects pending transfer -> restore to OWNED
+      allow update: if isSignedIn() &&
+                       isValidId(landId) &&
+                       existing().status == 'PENDING_TRANSFER' &&
+                       incoming().status == 'OWNED' &&
+                       incoming().activeTransferId == '' &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeTransferId', 'updatedAt']) &&
+                       ('activeTransferId' in existing()) &&
+                       isValidId(existing().activeTransferId) &&
+                       incoming().landNumber == existing().landNumber &&
+                       incoming().registeredBy == existing().registeredBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       getAfter(/databases/$(database)/documents/land_transfer_requests/$(existing().activeTransferId)).data.status in ['CANCELLED', 'REJECTED'] &&
+                       (
+                         request.auth.uid == existing().ownerId ||
+                         request.auth.uid == get(/databases/$(database)/documents/land_transfer_requests/$(existing().activeTransferId)).data.buyerId
+                       );
+      // Single compact atomic update for BOTH buyer purchase AND tenant rental
+      function canCompleteLandRequest(landId) {
+        let ex = existing();
+        let inc = incoming();
+        let tid = ex.activeTransferId;
+        let reqAfter = getAfter(/databases/$(database)/documents/land_transfer_requests/$(tid)).data;
+        let changed = inc.diff(ex).affectedKeys();
+        return ex.status == 'PENDING_TRANSFER' &&
+               inc.status == 'OWNED' &&
+               inc.activeTransferId == '' &&
+               ('activeTransferId' in ex) &&
+               isValidId(tid) &&
+               inc.landNumber == ex.landNumber &&
+               inc.registeredBy == ex.registeredBy &&
+               inc.createdAt == ex.createdAt &&
+               reqAfter.status == 'COMPLETED' &&
+               reqAfter.buyerId == request.auth.uid &&
+               reqAfter.sellerId == ex.ownerId &&
+               existsAfter(/databases/$(database)/documents/transactions/$(tid)) &&
+               (
+                 (
+                   (!('requestType' in reqAfter) || reqAfter.requestType == 'SALE') &&
+                   inc.ownerId == request.auth.uid &&
+                   inc.ownerId != ex.ownerId &&
+                   inc.price == reqAfter.salePrice &&
+                   inc.amountPaid == reqAfter.salePrice &&
+                   changed.hasOnly(['ownerId', 'ownerIdNumber', 'ownerName', 'ownerUsername', 'price', 'amountPaid', 'paymentSourceType', 'paymentSourceCardId', 'paymentSourceLabel', 'recipientEntity', 'status', 'activeTransferId', 'ownershipHistory', 'updatedAt'])
+                 ) ||
+                 (
+                   reqAfter.requestType == 'RENT' &&
+                   inc.ownerId == ex.ownerId &&
+                   inc.rentalStatus == 'RENTED' &&
+                   inc.rentedByUserId == request.auth.uid &&
+                   inc.rentedByUserId != ex.ownerId &&
+                   isValidLandRental(inc) &&
+                   changed.hasOnly(['status', 'activeTransferId', 'isRentable', 'rentalStatus', 'rentalRate', 'rentalUnit', 'rentalDuration', 'rentedByUserId', 'rentedByName', 'rentedByUsername', 'rentalTotalPrice', 'rentalExpiresAt', 'ownershipHistory', 'updatedAt'])
+                 )
+               );
+      }
+      allow update: if isSignedIn() && isValidId(landId) && canCompleteLandRequest(landId);
+      allow delete: if isAdmin();
+    }
+
+    // --- LAND TRANSFER REQUESTS (P2P SALE & ATOMIC OWNERSHIP TRANSFER) ---
+    match /land_transfer_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (
+        isAdmin() ||
+        existing().sellerId == request.auth.uid ||
+        existing().buyerId == request.auth.uid
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.sellerId == request.auth.uid ||
+          resource.data.buyerId == request.auth.uid
+        )
+      );
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       incoming().sellerId == request.auth.uid &&
+                       incoming().status == 'PENDING_APPROVAL' &&
+                       incoming().keys().hasAll(['requestId', 'landId', 'landNumber', 'sellerId', 'sellerIdNumber', 'sellerName', 'sellerUsername', 'sellerPayoutType', 'buyerId', 'buyerIdNumber', 'buyerName', 'buyerUsername', 'salePrice', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['requestId', 'landId', 'landNumber', 'parcelName', 'location', 'sellerId', 'sellerIdNumber', 'sellerName', 'sellerUsername', 'sellerAvatarBase64', 'sellerPayoutType', 'sellerCardId', 'sellerCardLastFour', 'buyerId', 'buyerIdNumber', 'buyerName', 'buyerUsername', 'buyerPaymentType', 'buyerCardId', 'buyerCardLastFour', 'salePrice', 'requestType', 'rentalUnit', 'rentalRate', 'rentalDuration', 'rentalExpiresAt', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidLandTransferRequest(incoming(), requestId) &&
+                       exists(/databases/$(database)/documents/land_records/$(incoming().landId)) &&
+                       get(/databases/$(database)/documents/land_records/$(incoming().landId)).data.ownerId == request.auth.uid &&
+                       get(/databases/$(database)/documents/land_records/$(incoming().landId)).data.status in ['ACTIVE', 'AVAILABLE', 'OWNED', 'TRANSFERRED'] &&
+                       getAfter(/databases/$(database)/documents/land_records/$(incoming().landId)).data.status == 'PENDING_TRANSFER' &&
+                       getAfter(/databases/$(database)/documents/land_records/$(incoming().landId)).data.activeTransferId == requestId;
+      allow update: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       existing().status in ['PENDING_APPROVAL', 'APPROVED'] &&
+                       incoming().requestId == existing().requestId &&
+                       incoming().landId == existing().landId &&
+                       incoming().sellerId == existing().sellerId &&
+                       incoming().buyerId == existing().buyerId &&
+                       incoming().salePrice == existing().salePrice &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidLandTransferRequest(incoming(), requestId) &&
+                       (
+                         // Seller cancels
+                         (
+                           request.auth.uid == existing().sellerId &&
+                           incoming().status == 'CANCELLED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                           getAfter(/databases/$(database)/documents/land_records/$(existing().landId)).data.status == 'OWNED'
+                         ) ||
+                         // Buyer rejects
+                         (
+                           request.auth.uid == existing().buyerId &&
+                           incoming().status == 'REJECTED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                           getAfter(/databases/$(database)/documents/land_records/$(existing().landId)).data.status == 'OWNED'
+                         ) ||
+                         // Buyer approves & completes atomic payment + ownership transfer
+                         (
+                           request.auth.uid == existing().buyerId &&
+                           incoming().status == 'COMPLETED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'buyerPaymentType', 'buyerCardId', 'buyerCardLastFour', 'rentalExpiresAt', 'updatedAt']) &&
+                           ('buyerPaymentType' in incoming()) &&
+                           !exists(/databases/$(database)/documents/transactions/$(requestId)) &&
+                           existsAfter(/databases/$(database)/documents/transactions/$(requestId)) &&
+                           getAfter(/databases/$(database)/documents/land_records/$(existing().landId)).data.status == 'OWNED' &&
+                           (
+                             (
+                               (!('requestType' in existing()) || existing().requestType == 'SALE') &&
+                               getAfter(/databases/$(database)/documents/land_records/$(existing().landId)).data.ownerId == request.auth.uid
+                             ) ||
+                             (
+                               existing().requestType == 'RENT' &&
+                               getAfter(/databases/$(database)/documents/land_records/$(existing().landId)).data.ownerId == existing().sellerId &&
+                               getAfter(/databases/$(database)/documents/land_records/$(existing().landId)).data.rentalStatus == 'RENTED' &&
+                               getAfter(/databases/$(database)/documents/land_records/$(existing().landId)).data.rentedByUserId == request.auth.uid
+                             )
+                           ) &&
+                           (
+                             (
+                               incoming().buyerPaymentType == 'CARD' &&
+                               ('buyerCardId' in incoming()) &&
+                               getAfter(/databases/$(database)/documents/virtual_cards/$(incoming().buyerCardId)).data.balance ==
+                                 get(/databases/$(database)/documents/virtual_cards/$(incoming().buyerCardId)).data.balance - existing().salePrice
+                             ) ||
+                             (
+                               incoming().buyerPaymentType == 'WALLET' &&
+                               getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance ==
+                                 get(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance - existing().salePrice
+                             )
+                           ) &&
+                           (
+                             (
+                               existing().sellerPayoutType == 'CARD' &&
+                               ('sellerCardId' in existing()) &&
+                               getAfter(/databases/$(database)/documents/virtual_cards/$(existing().sellerCardId)).data.balance ==
+                                 get(/databases/$(database)/documents/virtual_cards/$(existing().sellerCardId)).data.balance + existing().salePrice
+                             ) ||
+                             (
+                               existing().sellerPayoutType == 'WALLET' &&
+                               getAfter(/databases/$(database)/documents/users/$(existing().sellerId)).data.balance ==
+                                 get(/databases/$(database)/documents/users/$(existing().sellerId)).data.balance + existing().salePrice
+                             )
+                           )
+                         )
+                       );
+      allow delete: if isAdmin();
+    }
+
+    // --- ADMIN AUDIT LOGS (IMMUTABLE APPEND-ONLY) ---
+    match /admin_audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(logId) &&
+                       incoming().adminId == request.auth.uid &&
+                       incoming().keys().hasAll(['adminId', 'adminName', 'actionType', 'targetLabel', 'reason', 'createdAt']) &&
+                       incoming().keys().hasOnly(['adminId', 'adminName', 'actionType', 'targetUserId', 'targetIdNumber', 'targetLabel', 'amount', 'reason', 'createdAt']) &&
+                       isValidAuditLog(incoming());
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // --- USERS (WALLET ACCOUNTS — ZERO DIGITAL ID NUMBERS) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin() || existing().disabled == false);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().balance == 0 &&
+                       incoming().quizCompleted == false &&
+                       incoming().quizScore == 0 &&
+                       incoming().quizRewardPoints == 0 &&
+                       incoming().disabled == false &&
+                       incoming().role == 'USER' &&
+                       incoming().keys().hasAll(['userId', 'username', 'displayName', 'avatarPreset', 'balance', 'quizCompleted', 'quizScore', 'quizRewardPoints', 'disabled', 'role', 'darkModeEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'username', 'displayName', 'photoUrl', 'syncedAvatarBase64', 'avatarPreset', 'balance', 'quizCompleted', 'quizScore', 'quizRewardPoints', 'disabled', 'role', 'lastTransferId', 'darkModeEnabled', 'lastActiveAt', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming()) &&
+                       existsAfter(/databases/$(database)/documents/usernames/$(incoming().username)) &&
+                       getAfter(/databases/$(database)/documents/usernames/$(incoming().username)).data.userId == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastTransferId', 'updatedAt']) &&
+                       ('lastTransferId' in incoming()) &&
+                       isValidId(userId) &&
+                       existing().disabled == false &&
+                       incoming().userId == existing().userId &&
+                       incoming().username == existing().username &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidId(incoming().lastTransferId) &&
+                       incoming().balance is int && incoming().balance >= 0 && incoming().balance <= 100000000 &&
+                       (
+                         (
+                           request.auth.uid == userId &&
+                           incoming().balance < existing().balance &&
+                           exists(/databases/$(database)/documents/fines/$(incoming().lastTransferId)) &&
+                           isFineWalletDebitValid(existing().balance, incoming().balance, incoming().lastTransferId)
+                         ) ||
+                         isBleWalletTransferValid(userId, existing().balance, incoming().balance, incoming().lastTransferId)
+                       );
+      allow update: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       incoming().username != existing().username &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['username', 'updatedAt']) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUsername(incoming().username) &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       !exists(/databases/$(database)/documents/usernames/$(incoming().username)) &&
+                       existsAfter(/databases/$(database)/documents/usernames/$(incoming().username)) &&
+                       getAfter(/databases/$(database)/documents/usernames/$(incoming().username)).data.userId == request.auth.uid &&
+                       !existsAfter(/databases/$(database)/documents/usernames/$(existing().username));
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().username == existing().username &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming()) &&
+                       (
+                         (
+                           request.auth.uid == userId &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'syncedAvatarBase64', 'avatarPreset', 'darkModeEnabled', 'lastActiveAt', 'updatedAt'])
+                         ) ||
+                         (
+                           request.auth.uid == userId &&
+                           existing().disabled == false &&
+                           existing().quizCompleted == false &&
+                           incoming().quizCompleted == true &&
+                           incoming().quizRewardPoints == expectedQuizReward(incoming().quizScore) &&
+                           incoming().balance == existing().balance + incoming().quizRewardPoints &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['quizCompleted', 'quizScore', 'quizRewardPoints', 'balance', 'updatedAt']) &&
+                           !exists(/databases/$(database)/documents/quiz_attempts/$(userId)) &&
+                           existsAfter(/databases/$(database)/documents/quiz_attempts/$(userId)) &&
+                           getAfter(/databases/$(database)/documents/quiz_attempts/$(userId)).data.rewardPoints == incoming().quizRewardPoints &&
+                           getAfter(/databases/$(database)/documents/quiz_attempts/$(userId)).data.score == incoming().quizScore
+                         ) ||
+                         (
+                           request.auth.uid == userId &&
+                           existing().disabled == false &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastTransferId', 'updatedAt']) &&
+                           ('lastTransferId' in incoming()) &&
+                           !exists(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)) &&
+                           existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)) &&
+                           getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)).data.type == 'TRANSFER' &&
+                           getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)).data.senderId == request.auth.uid &&
+                           getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)).data.amount > 0 &&
+                           incoming().balance == existing().balance - getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)).data.amount
+                         ) ||
+                         (
+                           request.auth.uid != userId &&
+                           existing().disabled == false &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastTransferId', 'updatedAt']) &&
+                           ('lastTransferId' in incoming()) &&
+                           !exists(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)) &&
+                           existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)) &&
+                           getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)).data.type == 'TRANSFER' &&
+                           getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)).data.senderId == request.auth.uid &&
+                           getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)).data.recipientId == userId &&
+                           getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)).data.amount > 0 &&
+                           incoming().balance == existing().balance + getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)).data.amount
+                         ) ||
+                         (
+                           request.auth.uid == userId &&
+                           existing().disabled == false &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastTransferId', 'updatedAt']) &&
+                           ('lastTransferId' in incoming()) &&
+                           !exists(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)) &&
+                           existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)) &&
+                           getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)).data.type == 'LAND_TRANSFER' &&
+                           getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)).data.senderId == request.auth.uid &&
+                           exists(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTransferId)) &&
+                           getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTransferId)).data.status == 'COMPLETED' &&
+                           getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTransferId)).data.buyerPaymentType == 'WALLET' &&
+                           incoming().balance == existing().balance - getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTransferId)).data.salePrice
+                         ) ||
+                         (
+                           request.auth.uid != userId &&
+                           existing().disabled == false &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastTransferId', 'updatedAt']) &&
+                           ('lastTransferId' in incoming()) &&
+                           !exists(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)) &&
+                           existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)) &&
+                           getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)).data.type == 'LAND_TRANSFER' &&
+                           getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)).data.senderId == request.auth.uid &&
+                           getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransferId)).data.recipientId == userId &&
+                           exists(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTransferId)) &&
+                           getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTransferId)).data.status == 'COMPLETED' &&
+                           getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTransferId)).data.sellerPayoutType == 'WALLET' &&
+                           incoming().balance == existing().balance + getAfter(/databases/$(database)/documents/land_transfer_requests/$(incoming().lastTransferId)).data.salePrice
+                         ) ||
+                         (
+                           isAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'quizCompleted', 'quizScore', 'quizRewardPoints', 'disabled', 'role', 'lastTransferId', 'displayName', 'syncedAvatarBase64', 'lastActiveAt', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if false;
+    }
+
+    function isFineWalletDebitValid(oldBal, newBal, txId) {
+      let finePath = /databases/$(database)/documents/fines/$(txId);
+      let fineBefore = get(finePath).data;
+      let fineAfter = getAfter(finePath).data;
+      let txPath = /databases/$(database)/documents/transactions/$(txId);
+      let tx = getAfter(txPath).data;
+      return fineBefore.defendantId == request.auth.uid &&
+             fineBefore.status == 'APPROVED' &&
+             fineAfter.status == 'PAID' &&
+             fineAfter.paidSourceType == 'WALLET' &&
+             !exists(txPath) &&
+             existsAfter(txPath) &&
+             tx.type == 'FINE_PAYMENT' &&
+             tx.method == 'FINE' &&
+             tx.senderId == request.auth.uid &&
+             tx.amount == fineAfter.paidAmount &&
+             newBal == oldBal - tx.amount;
+    }
+
+    function isBleWalletTransferValid(userId, oldBal, newBal, txId) {
+      let tx = getAfter(/databases/$(database)/documents/transactions/$(txId)).data;
+      return !exists(/databases/$(database)/documents/transactions/$(txId)) &&
+             existsAfter(/databases/$(database)/documents/transactions/$(txId)) &&
+             tx.type == 'CARD_PAYMENT' &&
+             tx.method in ['BLE', 'DIRECT'] &&
+             tx.senderId == request.auth.uid &&
+             tx.amount > 0 &&
+             (
+               (request.auth.uid == userId && !('senderCardId' in tx) && newBal == oldBal - tx.amount) ||
+               (request.auth.uid != userId && tx.recipientId == userId && !('recipientCardId' in tx) && newBal == oldBal + tx.amount)
+             );
+    }
+
+    // --- USERNAMES (UNIQUE RESERVATION & PUBLIC DIRECTORY) ---
+    match /usernames/{username} {
+      allow get: if isSignedIn() && isValidUsername(username);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.active == true);
+
+      allow create: if isSignedIn() &&
+                       isValidUsername(username) &&
+                       incoming().username == username &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().active == true &&
+                       incoming().keys().hasAll(['userId', 'username', 'displayName', 'avatarPreset', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'username', 'displayName', 'photoUrl', 'avatarPreset', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidUsernameEntry(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidUsername(username) &&
+                       isValidUsernameEntry(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().username == existing().username &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           request.auth.uid == existing().userId &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'avatarPreset', 'updatedAt'])
+                         ) ||
+                         (
+                           isAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['active', 'displayName', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+    }
+
+    // --- QUIZ ATTEMPTS (ONE-TIME IMMUTABLE PROOF) ---
+    match /quiz_attempts/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'score', 'totalQuestions', 'rewardPoints', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'score', 'totalQuestions', 'rewardPoints', 'createdAt']) &&
+                       isValidQuizAttempt(incoming()) &&
+                       get(/databases/$(database)/documents/users/$(userId)).data.quizCompleted == false;
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // --- TRANSACTIONS (IMMUTABLE ATOMIC LEDGER) ---
+    match /transactions/{transactionId} {
+      allow get: if isSignedIn() && isValidId(transactionId) && (isAdmin() || request.auth.uid in existing().participantIds);
+      allow list: if isAdmin() || (isSignedIn() && request.auth.uid in resource.data.participantIds);
+
+      allow create: if isSignedIn() &&
+                       isValidId(transactionId) &&
+                       (incoming().type != 'CARD_PAYMENT' || !(incoming().method in ['BLE', 'DIRECT']) || exists(/databases/$(database)/documents/contactless_sessions/$(transactionId))) &&
+                       incoming().keys().hasAll(['senderId', 'recipientId', 'senderUsername', 'recipientUsername', 'senderName', 'recipientName', 'amount', 'type', 'method', 'status', 'participantIds', 'createdAt']) &&
+                       incoming().keys().hasOnly(['senderId', 'recipientId', 'senderUsername', 'recipientUsername', 'senderName', 'recipientName', 'amount', 'type', 'method', 'status', 'participantIds', 'note', 'cardName', 'cardLastFour', 'senderCardId', 'recipientCardId', 'referenceNumber', 'landId', 'renewalPlanId', 'createdAt']) &&
+                       isValidTransaction(incoming()) &&
+                       (
+                         (
+                           incoming().type == 'TRANSFER' &&
+                           incoming().method in ['USERNAME', 'BLE', 'QR', 'CODE'] &&
+                           incoming().senderId == request.auth.uid &&
+                           incoming().recipientId != request.auth.uid &&
+                           incoming().amount > 0 &&
+                           incoming().participantIds.hasAll([incoming().senderId, incoming().recipientId]) &&
+                           incoming().participantIds.size() == 2 &&
+                           get(/databases/$(database)/documents/users/$(incoming().senderId)).data.disabled == false &&
+                           get(/databases/$(database)/documents/users/$(incoming().recipientId)).data.disabled == false &&
+                           getAfter(/databases/$(database)/documents/users/$(incoming().senderId)).data.lastTransferId == transactionId &&
+                           getAfter(/databases/$(database)/documents/users/$(incoming().recipientId)).data.lastTransferId == transactionId &&
+                           getAfter(/databases/$(database)/documents/users/$(incoming().senderId)).data.balance == get(/databases/$(database)/documents/users/$(incoming().senderId)).data.balance - incoming().amount &&
+                           getAfter(/databases/$(database)/documents/users/$(incoming().recipientId)).data.balance == get(/databases/$(database)/documents/users/$(incoming().recipientId)).data.balance + incoming().amount
+                         ) ||
+                         (
+                           incoming().type == 'CARD_PAYMENT' &&
+                           incoming().method in ['BLE', 'NFC', 'CONTACTLESS'] &&
+                           incoming().senderId == request.auth.uid &&
+                           incoming().recipientId != request.auth.uid &&
+                           incoming().amount > 0 &&
+                           incoming().participantIds.hasAll([incoming().senderId, incoming().recipientId]) &&
+                           incoming().participantIds.size() == 2 &&
+                           exists(/databases/$(database)/documents/contactless_sessions/$(transactionId)) &&
+                           getAfter(/databases/$(database)/documents/contactless_sessions/$(transactionId)).data.status == 'COMPLETED' &&
+                           getAfter(/databases/$(database)/documents/contactless_sessions/$(transactionId)).data.senderId == request.auth.uid &&
+                           getAfter(/databases/$(database)/documents/contactless_sessions/$(transactionId)).data.recipientId == incoming().recipientId &&
+                           getAfter(/databases/$(database)/documents/contactless_sessions/$(transactionId)).data.amount == incoming().amount
+                         ) ||
+                         (
+                           transactionId == 'quiz_' + request.auth.uid &&
+                           incoming().type == 'QUIZ_REWARD' &&
+                           incoming().method == 'QUIZ' &&
+                           incoming().senderId == 'SYSTEM' &&
+                           incoming().recipientId == request.auth.uid &&
+                           incoming().amount in [100, 250, 500, 750, 1000] &&
+                           incoming().participantIds.size() == 1 &&
+                           incoming().participantIds[0] == request.auth.uid &&
+                           existsAfter(/databases/$(database)/documents/quiz_attempts/$(request.auth.uid)) &&
+                           getAfter(/databases/$(database)/documents/quiz_attempts/$(request.auth.uid)).data.rewardPoints == incoming().amount
+                         ) ||
+                         (
+                           incoming().type == 'LAND_TRANSFER' &&
+                           incoming().method == 'LAND_TRADE' &&
+                           incoming().senderId == request.auth.uid &&
+                           incoming().recipientId != request.auth.uid &&
+                           incoming().amount > 0 &&
+                           incoming().participantIds.hasAll([incoming().senderId, incoming().recipientId]) &&
+                           incoming().participantIds.size() == 2 &&
+                           exists(/databases/$(database)/documents/land_transfer_requests/$(transactionId)) &&
+                           getAfter(/databases/$(database)/documents/land_transfer_requests/$(transactionId)).data.status == 'COMPLETED' &&
+                           getAfter(/databases/$(database)/documents/land_transfer_requests/$(transactionId)).data.buyerId == request.auth.uid &&
+                           getAfter(/databases/$(database)/documents/land_transfer_requests/$(transactionId)).data.sellerId == incoming().recipientId &&
+                           getAfter(/databases/$(database)/documents/land_transfer_requests/$(transactionId)).data.salePrice == incoming().amount
+                         ) ||
+                         (
+                           isAdmin() &&
+                           incoming().type in ['ADMIN_ADJUST', 'CARD_WITHDRAW', 'ADMIN_DEPOSIT', 'LAND_PURCHASE', 'LAND_TRANSFER'] &&
+                           incoming().method in ['ADMIN', 'CARD', 'LAND', 'LAND_TRADE'] &&
+                           incoming().senderId == request.auth.uid &&
+                           ('note' in incoming()) && incoming().note.size() >= 2 &&
+                           incoming().participantIds.size() >= 1 &&
+                           incoming().recipientId in incoming().participantIds
+                         ) ||
+                         (
+                           incoming().type == 'ID_RENEWAL' &&
+                           incoming().method == 'ID_RENEWAL' &&
+                           incoming().senderId == request.auth.uid &&
+                           incoming().recipientId == 'SYSTEM' &&
+                           incoming().amount > 0 &&
+                           incoming().participantIds.size() == 1 &&
+                           incoming().participantIds[0] == request.auth.uid &&
+                           ('senderCardId' in incoming()) &&
+                           ('renewalPlanId' in incoming()) &&
+                           getAfter(/databases/$(database)/documents/virtual_cards/$(incoming().senderCardId)).data.ownerId == request.auth.uid &&
+                           getAfter(/databases/$(database)/documents/virtual_cards/$(incoming().senderCardId)).data.lastTxId == transactionId &&
+                           getAfter(/databases/$(database)/documents/virtual_cards/$(incoming().senderCardId)).data.balance ==
+                             get(/databases/$(database)/documents/virtual_cards/$(incoming().senderCardId)).data.balance - incoming().amount
+                         ) ||
+                         (
+                           incoming().type == 'FINE_PAYMENT' &&
+                           incoming().method == 'FINE' &&
+                           incoming().senderId == request.auth.uid &&
+                           incoming().recipientId == 'SYSTEM' &&
+                           incoming().amount > 0 &&
+                           incoming().participantIds.size() == 1 &&
+                           incoming().participantIds[0] == request.auth.uid &&
+                           exists(/databases/$(database)/documents/fines/$(transactionId)) &&
+                           get(/databases/$(database)/documents/fines/$(transactionId)).data.defendantId == request.auth.uid &&
+                           get(/databases/$(database)/documents/fines/$(transactionId)).data.status == 'APPROVED' &&
+                           getAfter(/databases/$(database)/documents/fines/$(transactionId)).data.status == 'PAID' &&
+                           getAfter(/databases/$(database)/documents/fines/$(transactionId)).data.paidAmount == incoming().amount &&
+                           (
+                             (
+                               ('senderCardId' in incoming()) &&
+                               getAfter(/databases/$(database)/documents/virtual_cards/$(incoming().senderCardId)).data.balance ==
+                                 get(/databases/$(database)/documents/virtual_cards/$(incoming().senderCardId)).data.balance - incoming().amount
+                             ) ||
+                             (
+                               !('senderCardId' in incoming()) &&
+                               getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance ==
+                                 get(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance - incoming().amount
+                             )
+                           )
+                         )
+                       );
+      allow create: if isSignedIn() &&
+                       isValidId(transactionId) &&
+                       incoming().type == 'CARD_PAYMENT' &&
+                       incoming().method in ['BLE', 'DIRECT'] &&
+                       incoming().senderId == request.auth.uid &&
+                       incoming().recipientId != request.auth.uid &&
+                       incoming().amount > 0 &&
+                       incoming().status == 'COMPLETED' &&
+                       incoming().participantIds is list &&
+                       incoming().participantIds.size() == 2 &&
+                       incoming().participantIds.hasAll([incoming().senderId, incoming().recipientId]) &&
+                       (('senderCardId' in incoming()) || ('recipientCardId' in incoming())) &&
+                       incoming().keys().hasAll(['senderId', 'recipientId', 'senderUsername', 'recipientUsername', 'senderName', 'recipientName', 'amount', 'type', 'method', 'status', 'participantIds', 'createdAt']) &&
+                       incoming().keys().hasOnly(['senderId', 'recipientId', 'senderUsername', 'recipientUsername', 'senderName', 'recipientName', 'amount', 'type', 'method', 'status', 'participantIds', 'note', 'cardName', 'cardLastFour', 'senderCardId', 'recipientCardId', 'referenceNumber', 'landId', 'createdAt']) &&
+                       isDirectBleCardDebitOk(transactionId, incoming()) &&
+                       isDirectBleCardCreditOk(transactionId, incoming()) &&
+                       get(/databases/$(database)/documents/users/$(incoming().senderId)).data.disabled == false &&
+                       get(/databases/$(database)/documents/users/$(incoming().recipientId)).data.disabled == false &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    function isDirectBleCardDebitOk(txId, tx) {
+      return ('senderCardId' in tx)
+        ? isBleCardDeltaOk(tx.senderCardId, request.auth.uid, txId, -tx.amount)
+        : isBleUserDeltaOk(tx.senderId, txId, -tx.amount);
+    }
+
+    function isDirectBleCardCreditOk(txId, tx) {
+      return ('recipientCardId' in tx)
+        ? isBleCardDeltaOk(tx.recipientCardId, tx.recipientId, txId, tx.amount)
+        : isBleUserDeltaOk(tx.recipientId, txId, tx.amount);
+    }
+
+    function isBleCardDeltaOk(cardId, ownerId, txId, delta) {
+      let before = get(/databases/$(database)/documents/virtual_cards/$(cardId)).data;
+      let after = getAfter(/databases/$(database)/documents/virtual_cards/$(cardId)).data;
+      return isValidId(cardId) &&
+             before.ownerId == ownerId &&
+             after.lastTxId == txId &&
+             after.balance == before.balance + delta;
+    }
+
+    function isBleUserDeltaOk(userId, txId, delta) {
+      let before = get(/databases/$(database)/documents/users/$(userId)).data;
+      let after = getAfter(/databases/$(database)/documents/users/$(userId)).data;
+      return after.lastTransferId == txId &&
+             after.balance == before.balance + delta;
+    }
+
+    // --- QUIZ QUESTIONS (ADMIN MANAGED) ---
+    match /quiz_questions/{questionId} {
+      allow get: if isSignedIn() && isValidId(questionId) && (isAdmin() || existing().active == true);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.active == true);
+      allow create: if isAdmin() &&
+                       isValidId(questionId) &&
+                       incoming().keys().hasAll(['questionText', 'options', 'correctIndex', 'category', 'difficulty', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['questionText', 'options', 'correctIndex', 'category', 'difficulty', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidQuizQuestion(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(questionId) &&
+                       isValidQuizQuestion(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['questionText', 'options', 'correctIndex', 'category', 'difficulty', 'active', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(questionId);
+    }
+
+    // --- PROXIMITY SESSIONS (BLE / QR / 6-CHAR CODE) ---
+    match /proximity_sessions/{code} {
+      allow get: if isSignedIn() && code.matches('^[A-Z0-9]{6}$');
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       code.matches('^[A-Z0-9]{6}$') &&
+                       incoming().code == code &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['code', 'userId', 'username', 'displayName', 'avatarPreset', 'requestedAmount', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['code', 'userId', 'username', 'displayName', 'avatarPreset', 'requestedAmount', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidProximitySession(incoming());
+      allow update: if isSignedIn() &&
+                       code.matches('^[A-Z0-9]{6}$') &&
+                       isValidProximitySession(incoming()) &&
+                       incoming().code == existing().code &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       request.auth.uid == existing().userId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['requestedAmount', 'active', 'updatedAt']);
+      allow delete: if isAdmin() || (isSignedIn() && code.matches('^[A-Z0-9]{6}$') && request.auth.uid == existing().userId);
+    }
+
+    // --- CARD DIRECTORY (NON-SECRET ACTIVE CARDS FOR DIRECT REMOTE TRANSFER) ---
+    function isValidCardDirectoryEntry(data, cardId) {
+      return isValidId(cardId) &&
+             data.cardId == cardId &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidUsername(data.ownerUsername) &&
+             data.ownerIdNumber is string && data.ownerIdNumber.size() <= 12 &&
+             data.cardName is string && data.cardName.size() <= 60 &&
+             isValidLastFour(data.lastFour) &&
+             data.cardTheme is int && data.cardTheme >= 0 && data.cardTheme <= 4 &&
+             data.active is bool &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /card_directory/{cardId} {
+      allow get, list: if isAdmin() || (isSignedIn() && resource.data.active == true);
+      allow create, update: if isAdmin() &&
+                               isValidId(cardId) &&
+                               incoming().keys().hasAll(['cardId', 'ownerId', 'ownerUsername', 'ownerIdNumber', 'cardName', 'lastFour', 'cardTheme', 'active', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['cardId', 'ownerId', 'ownerUsername', 'ownerIdNumber', 'cardName', 'lastFour', 'cardTheme', 'active', 'updatedAt']) &&
+                               isValidCardDirectoryEntry(incoming(), cardId);
+      allow delete: if isAdmin();
+    }
+
+    // --- FINES SYSTEM (USER SUBMIT -> ADMIN APPROVE/REJECT -> DEFENDANT PAYS + HOURLY PENALTY) ---
+    function isValidFineCreate(data, fineId) {
+      return isValidId(fineId) &&
+             data.fineId == fineId &&
+             data.reporterId == request.auth.uid &&
+             data.reporterUsername is string && data.reporterUsername.size() >= 2 && data.reporterUsername.size() <= 40 &&
+             data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 80 &&
+             data.defendantId is string && data.defendantId.size() >= 1 && data.defendantId.size() <= 128 &&
+             data.defendantId != request.auth.uid &&
+             data.defendantUsername is string && data.defendantUsername.size() >= 2 && data.defendantUsername.size() <= 40 &&
+             data.defendantName is string && data.defendantName.size() >= 1 && data.defendantName.size() <= 80 &&
+             (!('defendantIdNumber' in data) || (data.defendantIdNumber is string && data.defendantIdNumber.size() <= 12)) &&
+             data.baseAmount is int && data.baseAmount > 0 && data.baseAmount <= 100000000 &&
+             data.description is string && data.description.size() >= 3 && data.description.size() <= 300 &&
+             data.status == 'PENDING_REVIEW' &&
+             data.hourlyPenalty is int && data.hourlyPenalty >= 1 && data.hourlyPenalty <= 1000000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /fines/{fineId} {
+      allow get: if isSignedIn() && isValidId(fineId) && (
+        isAdmin() ||
+        existing().reporterId == request.auth.uid ||
+        existing().defendantId == request.auth.uid
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.reporterId == request.auth.uid ||
+          resource.data.defendantId == request.auth.uid
+        )
+      );
+      allow create: if isSignedIn() &&
+                       isValidId(fineId) &&
+                       incoming().keys().hasAll(['fineId', 'reporterId', 'reporterUsername', 'reporterName', 'defendantId', 'defendantUsername', 'defendantName', 'baseAmount', 'description', 'status', 'hourlyPenalty', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['fineId', 'reporterId', 'reporterUsername', 'reporterName', 'defendantId', 'defendantUsername', 'defendantName', 'defendantIdNumber', 'baseAmount', 'description', 'status', 'hourlyPenalty', 'createdAt', 'updatedAt']) &&
+                       isValidFineCreate(incoming(), fineId);
+      allow update: if isAdmin() &&
+                       isValidId(fineId) &&
+                       existing().status == 'PENDING_REVIEW' &&
+                       incoming().fineId == existing().fineId &&
+                       incoming().reporterId == existing().reporterId &&
+                       incoming().defendantId == existing().defendantId &&
+                       incoming().baseAmount == existing().baseAmount &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().adminId == request.auth.uid &&
+                       incoming().status in ['APPROVED', 'REJECTED'] &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (
+                         (
+                           incoming().status == 'APPROVED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminId', 'adminNote', 'hourlyPenalty', 'approvedAt', 'dueAt', 'updatedAt']) &&
+                           incoming().hourlyPenalty is int && incoming().hourlyPenalty >= 1 && incoming().hourlyPenalty <= 1000000 &&
+                           incoming().approvedAt is timestamp && incoming().approvedAt <= request.time &&
+                           incoming().dueAt is timestamp && incoming().dueAt > incoming().approvedAt &&
+                           (!('adminNote' in incoming()) || (incoming().adminNote is string && incoming().adminNote.size() <= 200))
+                         ) ||
+                         (
+                           incoming().status == 'REJECTED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminId', 'adminNote', 'updatedAt']) &&
+                           (!('adminNote' in incoming()) || (incoming().adminNote is string && incoming().adminNote.size() <= 200))
+                         )
+                       );
+      allow update: if isSignedIn() &&
+                       isValidId(fineId) &&
+                       existing().status == 'APPROVED' &&
+                       existing().defendantId == request.auth.uid &&
+                       incoming().status == 'PAID' &&
+                       incoming().paidTxId == fineId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidAt', 'paidAmount', 'paidPenalty', 'paidTxId', 'paidSourceType', 'paidCardLastFour', 'updatedAt']) &&
+                       incoming().paidSourceType in ['CARD', 'WALLET'] &&
+                       incoming().paidPenalty is int && incoming().paidPenalty >= 0 &&
+                       incoming().paidAmount is int && incoming().paidAmount >= existing().baseAmount && incoming().paidAmount <= 100000000 &&
+                       incoming().paidAmount == existing().baseAmount + incoming().paidPenalty &&
+                       incoming().paidAt is timestamp && incoming().paidAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (!('paidCardLastFour' in incoming()) || isValidLastFour(incoming().paidCardLastFour)) &&
+                       !exists(/databases/$(database)/documents/transactions/$(fineId)) &&
+                       existsAfter(/databases/$(database)/documents/transactions/$(fineId)) &&
+                       getAfter(/databases/$(database)/documents/transactions/$(fineId)).data.type == 'FINE_PAYMENT' &&
+                       getAfter(/databases/$(database)/documents/transactions/$(fineId)).data.senderId == request.auth.uid &&
+                       getAfter(/databases/$(database)/documents/transactions/$(fineId)).data.amount == incoming().paidAmount &&
+                       (
+                         (
+                           incoming().paidSourceType == 'CARD' &&
+                           ('senderCardId' in getAfter(/databases/$(database)/documents/transactions/$(fineId)).data) &&
+                           getAfter(/databases/$(database)/documents/virtual_cards/$(getAfter(/databases/$(database)/documents/transactions/$(fineId)).data.senderCardId)).data.balance ==
+                             get(/databases/$(database)/documents/virtual_cards/$(getAfter(/databases/$(database)/documents/transactions/$(fineId)).data.senderCardId)).data.balance - incoming().paidAmount
+                         ) ||
+                         (
+                           incoming().paidSourceType == 'WALLET' &&
+                           getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance ==
+                             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance - incoming().paidAmount
+                         )
+                       );
+      allow delete: if isAdmin();
+    }
+  }
+}

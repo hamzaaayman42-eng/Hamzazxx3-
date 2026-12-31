@@ -1,0 +1,381 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public-safe wallet account record storing balance, unique username, optional auto-synced avatar thumbnail, quiz status, role, and account status. Never stores confidential 4-digit Digital IDs or email.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "username": { "type": "string", "description": "Unique lowercase username (3-20 chars: a-z, 0-9, _)." },
+        "displayName": { "type": "string", "description": "User visible name." },
+        "photoUrl": { "type": "string", "description": "Optional Google profile photo URL." },
+        "syncedAvatarBase64": { "type": "string", "description": "Optional compressed JPEG avatar thumbnail automatically synced from Digital ID photo." },
+        "avatarPreset": { "type": "integer", "description": "Selected built-in avatar style index (0-7)." },
+        "balance": { "type": "integer", "description": "Current virtual balance (>= 0)." },
+        "quizCompleted": { "type": "boolean", "description": "True once the one-time reward quiz has been completed." },
+        "quizScore": { "type": "integer", "description": "Number of correct answers in the reward quiz (0-10)." },
+        "quizRewardPoints": { "type": "integer", "description": "Points awarded from the quiz tier." },
+        "disabled": { "type": "boolean", "description": "True if suspended by an admin." },
+        "role": { "type": "string", "enum": ["USER", "ADMIN"], "description": "Account role." },
+        "lastTransferId": { "type": "string", "description": "Optional ID of the last atomic transfer applied to this balance." },
+        "darkModeEnabled": { "type": "boolean", "description": "User dark mode preference." },
+        "lastActiveAt": { "type": "string", "format": "date-time", "description": "Optional last recorded activity timestamp." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "username", "displayName", "avatarPreset", "balance", "quizCompleted", "quizScore", "quizRewardPoints", "disabled", "role", "darkModeEnabled", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private PII record isolated from public reads, containing email address.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "email": { "type": "string", "description": "Google account email address." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "createdAt", "updatedAt"]
+    },
+    "PaymentSecret": {
+      "title": "PaymentSecret",
+      "description": "Owner-isolated salted PBKDF2-HMAC-SHA256 hash of a user's single shared Bank Password for unlocking all their virtual cards and confirming payments.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "passwordSalt": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "passwordSalt", "passwordHash", "createdAt", "updatedAt"]
+    },
+    "VirtualCard": {
+      "title": "VirtualCard",
+      "description": "Admin-issued virtual banking card (strictly 1 card per issuance) denominated in Virtual EGP, linked to a verified active 4-digit Digital ID, with in-place renewal history.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "ownerUsername": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "cardName": { "type": "string", "description": "Custom card title/name." },
+        "linkedIdNumber": { "type": "string", "description": "Verified 4-digit Digital ID linked to owner (never public)." },
+        "maskedNumber": { "type": "string" },
+        "lastFour": { "type": "string" },
+        "cardTheme": { "type": "integer" },
+        "balance": { "type": "integer", "description": "Card balance in Virtual EGP (>= 0)." },
+        "status": { "type": "string", "enum": ["ACTIVE", "FROZEN", "CANCELLED"] },
+        "issuedDateLabel": { "type": "string" },
+        "expiryDateLabel": { "type": "string" },
+        "issuedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "renewalHistory": { "type": "array", "description": "Append-only list of renewal metadata maps." },
+        "lastTxId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "ownerUsername", "ownerName", "maskedNumber", "lastFour", "cardTheme", "balance", "status", "createdAt", "updatedAt"]
+    },
+    "CardSecret": {
+      "title": "CardSecret",
+      "description": "Legacy admin-only salted hash (kept read-compatible for previously issued v2 cards; v3 uses single shared bank password).",
+      "type": "object",
+      "properties": {
+        "cardId": { "type": "string" },
+        "passwordSalt": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cardId", "passwordSalt", "passwordHash", "createdAt", "updatedAt"]
+    },
+    "DigitalId": {
+      "title": "DigitalId",
+      "description": "Strictly confidential unique 4-digit digital identity card (readable only by owner & admin) with in-place renewal history and auto-reactivation.",
+      "type": "object",
+      "properties": {
+        "idNumber": { "type": "string" },
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "fullName": { "type": "string" },
+        "extraDetails": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "durationValue": { "type": "integer" },
+        "durationUnit": { "type": "string", "enum": ["MINUTES", "HOURS", "DAYS"] },
+        "issuedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "lastRenewedAt": { "type": "string", "format": "date-time" },
+        "renewalHistory": { "type": "array", "description": "Append-only list of renewal history records." },
+        "hasPhoto": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["idNumber", "userId", "username", "fullName", "status", "durationValue", "durationUnit", "issuedAt", "expiresAt", "hasPhoto", "createdAt", "updatedAt"]
+    },
+    "IdPhoto": {
+      "title": "IdPhoto",
+      "description": "Compact compressed JPEG photo (Base64) for a Digital ID; automatically synced to user profile avatar.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "imageBase64", "createdAt", "updatedAt"]
+    },
+    "ContactlessSession": {
+      "title": "ContactlessSession",
+      "description": "Live dual-device BLE/NFC contactless payment handshake session with zero 4-digit ID leakage.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string" },
+        "token": { "type": "string", "description": "Short discovery token broadcast over BLE/NFC." },
+        "status": { "type": "string", "enum": ["WAITING_SENDER", "MATCHED", "RECEIVER_APPROVED", "SENDER_APPROVED", "COMPLETED", "CANCELLED", "EXPIRED"] },
+        "channel": { "type": "string", "enum": ["BLE", "NFC", "CONTACTLESS"] },
+        "amount": { "type": "integer", "description": "Requested payment in Virtual EGP (> 0)." },
+        "recipientId": { "type": "string" },
+        "recipientUsername": { "type": "string" },
+        "recipientName": { "type": "string" },
+        "recipientCardId": { "type": "string" },
+        "recipientCardName": { "type": "string" },
+        "recipientCardLastFour": { "type": "string" },
+        "receiverApproved": { "type": "boolean" },
+        "senderId": { "type": "string" },
+        "senderUsername": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderCardId": { "type": "string" },
+        "senderCardName": { "type": "string" },
+        "senderCardLastFour": { "type": "string" },
+        "senderAvatarBase64": { "type": "string" },
+        "senderIdPhotoBase64": { "type": "string" },
+        "senderApproved": { "type": "boolean" },
+        "referenceNumber": { "type": "string" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "token", "status", "channel", "amount", "recipientId", "recipientUsername", "recipientName", "recipientCardId", "recipientCardName", "recipientCardLastFour", "receiverApproved", "senderApproved", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "LandRecord": {
+      "title": "LandRecord",
+      "description": "Admin-registered virtual land parcel linked to a user and their 4-digit Digital ID (not a real legal deed).",
+      "type": "object",
+      "properties": {
+        "landNumber": { "type": "string" },
+        "parcelName": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "ownerIdNumber": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "ownerUsername": { "type": "string" },
+        "area": { "type": "string" },
+        "location": { "type": "string" },
+        "price": { "type": "integer" },
+        "amountPaid": { "type": "integer" },
+        "paymentSourceType": { "type": "string", "enum": ["WALLET", "CARD"] },
+        "paymentSourceCardId": { "type": "string" },
+        "paymentSourceLabel": { "type": "string" },
+        "recipientEntity": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "AVAILABLE", "OWNED", "PENDING_TRANSFER", "TRANSFERRED", "DISPUTED"] },
+        "activeTransferId": { "type": "string" },
+        "ownershipHistory": { "type": "array" },
+        "notes": { "type": "string" },
+        "registeredBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landNumber", "ownerId", "ownerIdNumber", "ownerName", "ownerUsername", "location", "price", "amountPaid", "paymentSourceType", "paymentSourceLabel", "recipientEntity", "status", "registeredBy", "createdAt", "updatedAt"]
+    },
+    "LandTransferRequest": {
+      "title": "LandTransferRequest",
+      "description": "Peer-to-peer virtual land sale request with atomic escrow-like buyer approval, payment transfer, and ownership history.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string" },
+        "landId": { "type": "string" },
+        "landNumber": { "type": "string" },
+        "parcelName": { "type": "string" },
+        "location": { "type": "string" },
+        "sellerId": { "type": "string" },
+        "sellerIdNumber": { "type": "string" },
+        "sellerName": { "type": "string" },
+        "sellerUsername": { "type": "string" },
+        "sellerAvatarBase64": { "type": "string" },
+        "sellerCardId": { "type": "string" },
+        "sellerCardLastFour": { "type": "string" },
+        "sellerPayoutType": { "type": "string", "enum": ["WALLET", "CARD"] },
+        "buyerId": { "type": "string" },
+        "buyerIdNumber": { "type": "string" },
+        "buyerName": { "type": "string" },
+        "buyerUsername": { "type": "string" },
+        "buyerCardId": { "type": "string" },
+        "buyerCardLastFour": { "type": "string" },
+        "buyerPaymentType": { "type": "string", "enum": ["WALLET", "CARD"] },
+        "salePrice": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PENDING_APPROVAL", "APPROVED", "COMPLETED", "REJECTED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestId", "landId", "landNumber", "sellerId", "sellerIdNumber", "sellerName", "sellerUsername", "sellerPayoutType", "buyerId", "buyerIdNumber", "buyerName", "buyerUsername", "salePrice", "status", "createdAt", "updatedAt"]
+    },
+    "IdDirectoryEntry": {
+      "title": "IdDirectoryEntry",
+      "description": "Minimal non-PII exact-lookup index mapping a 4-digit Digital ID to its owning userId/username/displayName for land transfers (exact get only, no listing for non-admins).",
+      "type": "object",
+      "properties": {
+        "idNumber": { "type": "string" },
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "displayName": { "type": "string" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["idNumber", "userId", "username", "displayName", "active", "updatedAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Append-only immutable audit log of every administrative action.",
+      "type": "object",
+      "properties": {
+        "adminId": { "type": "string" },
+        "adminName": { "type": "string" },
+        "actionType": { "type": "string", "enum": ["ISSUE_CARD", "UPDATE_CARD", "RENEW_CARD", "WITHDRAW_CARD", "ADJUST_BALANCE", "ISSUE_ID", "RENEW_ID", "SUSPEND_ID", "REGISTER_LAND", "LAND_TRANSFER", "TOGGLE_USER", "QUIZ_EDIT", "UPDATE_SETTINGS"] },
+        "targetUserId": { "type": "string" },
+        "targetIdNumber": { "type": "string" },
+        "targetLabel": { "type": "string" },
+        "amount": { "type": "integer" },
+        "reason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminId", "adminName", "actionType", "targetLabel", "reason", "createdAt"]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "Admin-managed bank and security policy configuration.",
+      "type": "object",
+      "properties": {
+        "requireReauthForSensitiveOps": { "type": "boolean" },
+        "allowBiometricUnlock": { "type": "boolean" },
+        "virtualCurrencyNoticeAr": { "type": "string" },
+        "virtualCurrencyNoticeEn": { "type": "string" },
+        "contactlessMaxAmount": { "type": "integer" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requireReauthForSensitiveOps", "allowBiometricUnlock", "contactlessMaxAmount", "updatedBy", "updatedAt"]
+    },
+    "UsernameEntry": {
+      "title": "UsernameEntry",
+      "description": "Unique username reservation and public directory entry (contains zero Digital ID numbers).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "avatarPreset": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "displayName", "avatarPreset", "active", "createdAt", "updatedAt"]
+    },
+    "QuizAttempt": {
+      "title": "QuizAttempt",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "score": { "type": "integer" },
+        "totalQuestions": { "type": "integer" },
+        "rewardPoints": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "score", "totalQuestions", "rewardPoints", "createdAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "recipientId": { "type": "string" },
+        "senderUsername": { "type": "string" },
+        "recipientUsername": { "type": "string" },
+        "senderName": { "type": "string" },
+        "recipientName": { "type": "string" },
+        "amount": { "type": "integer" },
+        "type": { "type": "string", "enum": ["TRANSFER", "QUIZ_REWARD", "ADMIN_ADJUST", "CARD_WITHDRAW", "ADMIN_DEPOSIT", "LAND_PURCHASE", "LAND_TRANSFER", "CARD_PAYMENT"] },
+        "method": { "type": "string", "enum": ["USERNAME", "BLE", "QR", "CODE", "QUIZ", "ADMIN", "CARD", "LAND", "LAND_TRADE", "NFC", "CONTACTLESS"] },
+        "status": { "type": "string", "enum": ["COMPLETED"] },
+        "participantIds": { "type": "array" },
+        "note": { "type": "string" },
+        "cardName": { "type": "string" },
+        "cardLastFour": { "type": "string" },
+        "referenceNumber": { "type": "string" },
+        "landId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "recipientId", "senderUsername", "recipientUsername", "senderName", "recipientName", "amount", "type", "method", "status", "participantIds", "createdAt"]
+    },
+    "QuizQuestion": {
+      "title": "QuizQuestion",
+      "type": "object",
+      "properties": {
+        "questionText": { "type": "string" },
+        "options": { "type": "array" },
+        "correctIndex": { "type": "integer" },
+        "category": { "type": "string" },
+        "difficulty": { "type": "string", "enum": ["MEDIUM", "EASY", "HARD"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["questionText", "options", "correctIndex", "category", "difficulty", "active", "createdAt", "updatedAt"]
+    },
+    "ProximitySession": {
+      "title": "ProximitySession",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "displayName": { "type": "string" },
+        "avatarPreset": { "type": "integer" },
+        "requestedAmount": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "userId", "username", "displayName", "avatarPreset", "requestedAmount", "active", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" } },
+    "/user_private/{userId}": { "schema": { "$ref": "#/entities/UserPrivate" } },
+    "/payment_secrets/{userId}": { "schema": { "$ref": "#/entities/PaymentSecret" } },
+    "/virtual_cards/{cardId}": { "schema": { "$ref": "#/entities/VirtualCard" } },
+    "/card_secrets/{cardId}": { "schema": { "$ref": "#/entities/CardSecret" } },
+    "/digital_ids/{idNumber}": { "schema": { "$ref": "#/entities/DigitalId" } },
+    "/id_photos/{idNumber}": { "schema": { "$ref": "#/entities/IdPhoto" } },
+    "/contactless_sessions/{sessionId}": { "schema": { "$ref": "#/entities/ContactlessSession" } },
+    "/land_records/{landId}": { "schema": { "$ref": "#/entities/LandRecord" } },
+    "/land_transfer_requests/{requestId}": { "schema": { "$ref": "#/entities/LandTransferRequest" } },
+    "/id_directory/{idNumber}": { "schema": { "$ref": "#/entities/IdDirectoryEntry" } },
+    "/admin_audit_logs/{logId}": { "schema": { "$ref": "#/entities/AdminAuditLog" } },
+    "/system_settings/{docId}": { "schema": { "$ref": "#/entities/SystemSettings" } },
+    "/usernames/{username}": { "schema": { "$ref": "#/entities/UsernameEntry" } },
+    "/quiz_attempts/{userId}": { "schema": { "$ref": "#/entities/QuizAttempt" } },
+    "/transactions/{transactionId}": { "schema": { "$ref": "#/entities/Transaction" } },
+    "/quiz_questions/{questionId}": { "schema": { "$ref": "#/entities/QuizQuestion" } },
+    "/proximity_sessions/{code}": { "schema": { "$ref": "#/entities/ProximitySession" } },
+    "/admins/{userId}": { "schema": { "$ref": "#/entities/AdminRecord" } }
+  }
+}
